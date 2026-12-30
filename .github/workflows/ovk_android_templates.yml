@@ -1,0 +1,56 @@
+name: OVK Android templates
+on:
+  workflow_dispatch:
+
+jobs:
+  templates:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: mine
+
+      - name: Get stock Godot 3.6.3 and apply the Ovk patch
+        run: |
+          git clone --depth 1 --branch 3.6.3-stable https://github.com/godotengine/godot.git godot
+          cd godot
+          git apply --whitespace=nowarn ../mine/Ovk_3_6_3_Godot_v2-all-changes.patch
+          test -f core/io/ovkp_archive.cpp
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Install SCons and the Android NDK
+        run: |
+          python -m pip install scons==4.7.0
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.1.0" "ndk;29.0.14206865"
+
+      - name: Compile (release and debug, armv7 and arm64)
+        working-directory: godot
+        run: |
+          export ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/29.0.14206865"
+          for target in release release_debug; do
+            for arch in armv7 arm64v8; do
+              scons platform=android target=$target tools=no android_arch=$arch debug_symbols=no -j"$(nproc)"
+            done
+          done
+
+      - name: Package the templates
+        working-directory: godot/platform/android/java
+        run: ./gradlew generateGodotTemplates
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ovk-android-templates
+          if-no-files-found: error
+          path: |
+            godot/bin/android_debug.apk
+            godot/bin/android_release.apk
+            godot/bin/android_source.zip
